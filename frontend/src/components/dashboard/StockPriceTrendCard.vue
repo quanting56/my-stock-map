@@ -29,29 +29,18 @@
       </div>
     </div>
 
-    <div
-      :aria-busy="isLoading"
-      class="relative h-56 w-full rounded-lg border border-border bg-surface p-3"
-    >
+    <div class="relative h-56 w-full rounded-lg border border-border bg-surface p-3">
       <StockPriceLineChart
         :data="filteredData"
         :chart-aria-label="`${displaySymbol} 近期股價趨勢圖`"
+        :aria-busy="isLoading"
       ></StockPriceLineChart>
 
       <!-- 局部 Loading：不阻擋其他 Dashboard 元件 -->
-      <div
-        v-if="isLoading"
-        role="status"
-        aria-live="polite"
-        class="absolute inset-0 z-10 flex items-center justify-center gap-3 rounded-lg bg-surface/90 text-sm text-foreground-muted"
-      >
-        <span
-          aria-hidden="true"
-          class="size-5 rounded-full border-2 border-border-strong border-t-brand motion-safe:animate-spin"
-        ></span>
-
-        股價資料載入中…
-      </div>
+      <BaseLoading
+        :is-loading="isLoading"
+        message="股價資料載入中…"
+      ></BaseLoading>
 
       <div
         v-if="loadErrorMessage"
@@ -99,6 +88,7 @@ import { formatQuantity, formatSignedPercentage } from "@/utils/format/number";
 import { fetchStockSeries, type StockBar, type StockRangeQuery } from "@/api/stocksApi";
 import { useQueryStockStore } from "@/stores/queryStock";
 
+import BaseLoading from "@/components/ui/BaseLoading.vue";
 import StockPriceLineChart from "@/components/charts/StockPriceLineChart.vue";
 
 const EARLIEST_YEAR = 1990;

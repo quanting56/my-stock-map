@@ -1,19 +1,12 @@
 <template>
   <div class="p-6">
     <!-- TODO: StockDetail 後續重構時，將標題資訊與基本面摘要改為獨立 Loading 狀態 -->
-    <div
-      v-if="isLoading"
-      role="status"
-      aria-live="polite"
-      class="mb-4 flex items-center gap-2 text-sm text-foreground-muted"
-    >
-      <span
-        aria-hidden="true"
-        class="size-4 rounded-full border-2 border-border-strong border-t-brand motion-safe:animate-spin"
-      ></span>
-
-      股票基本資訊載入中…
-    </div>
+    <BaseLoading
+      :is-loading="isLoading"
+      variant="inline"
+      message="股票基本資訊載入中…"
+      class="mb-4"
+    ></BaseLoading>
 
     <!-- 頁面標題：公司名與現價 -->
     <header class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
@@ -110,6 +103,7 @@ import { ref, computed, watch } from "vue";
 import { useQueryStockStore } from "@/stores/queryStock";
 import { fetchSymbolProfile, fetchCompanyRank, fetchStockSeries, fetchFundamentals } from "@/api/stocksApi";
 
+import BaseLoading from "@/components/ui/BaseLoading.vue";
 import PriceChartCard from "@/components/stock-detail/PriceChartCard.vue";
 import InformationSummary from "@/components/stock-detail/InformationSummary.vue";
 import HoldingTimelineChart from "@/components/stock-detail/HoldingTimelineChart.vue";
