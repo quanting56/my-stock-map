@@ -3,13 +3,14 @@
     <!-- 頁面標題 -->
     <div class="flex items-center justify-between">
       <h2 class="text-2xl font-bold text-brand">🏠 大總覽</h2>
-      <button
+
+      <BaseButton
         type="button"
-        class="cursor-pointer rounded-lg border border-border bg-surface px-4 py-2 text-sm transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus active:ring-2 active:ring-focus active:ring-offset-1 active:ring-offset-background"
+        variant="secondary"
         @click="isTotalValueHidden = !isTotalValueHidden"
       >
         🔧 {{ isTotalValueHidden ? "顯示總市值" : "隱藏總市值" }}
-      </button>
+      </BaseButton>
     </div>
 
     <!-- 一樓：Summary Cards -->
@@ -41,6 +42,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 
+import BaseButton from "@/components/ui/BaseButton.vue";
 import HoldingAllocationCard from "@/components/dashboard/HoldingAllocationCard.vue";
 import HoldingDetails from "@/components/dashboard/HoldingDetails.vue";
 import MarketCapitalizationCard from "@/components/dashboard/MarketCapitalizationCard.vue";
