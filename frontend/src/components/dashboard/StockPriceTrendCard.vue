@@ -1,9 +1,4 @@
 <template>
-  <LoadingModal
-    :open="isLoading"
-    message="股市資料載入中"
-  ></LoadingModal>
-
   <div class="rounded-2xl bg-surface p-4 text-foreground shadow lg:col-span-2">
     <div class="mb-3 flex items-center justify-between">
       <h3 class="font-medium text-foreground-muted">
@@ -38,7 +33,14 @@
       <StockPriceLineChart
         :data="filteredData"
         :chart-aria-label="`${displaySymbol} 近期股價趨勢圖`"
+        :aria-busy="isLoading"
       ></StockPriceLineChart>
+
+      <!-- 局部 Loading：不阻擋其他 Dashboard 元件 -->
+      <BaseLoading
+        :is-loading="isLoading"
+        message="股價資料載入中…"
+      ></BaseLoading>
 
       <div
         v-if="loadErrorMessage"
@@ -86,8 +88,8 @@ import { formatQuantity, formatSignedPercentage } from "@/utils/format/number";
 import { fetchStockSeries, type StockBar, type StockRangeQuery } from "@/api/stocksApi";
 import { useQueryStockStore } from "@/stores/queryStock";
 
+import BaseLoading from "@/components/ui/BaseLoading.vue";
 import StockPriceLineChart from "@/components/charts/StockPriceLineChart.vue";
-import LoadingModal from "@/components/common/global/LoadingModal.vue";
 
 const EARLIEST_YEAR = 1990;
 

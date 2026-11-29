@@ -1,5 +1,4 @@
 <template>
-  <LoadingModal :open="isLoading" message="價格資料載入中..."></LoadingModal>
   <div class="lg:col-span-2 card-theme rounded-2xl shadow p-4">
     <div class="flex items-center justify-between mb-3">
       <div class="font-medium text-[color:var(--color-secondary)]">
@@ -25,11 +24,17 @@
       ref="chartContainerRef"
       class="relative h-72 md:h-96 rounded-lg border border-[color:var(--color-border)] bg-[color:var(--color-card)] flex items-center justify-center text-[color:var(--color-secondary)] opacity-80"
     >
-      <svg ref="svgRef" class="w-full h-full"></svg>
+      <svg ref="svgRef" :aria-busy="isLoading" class="w-full h-full"></svg>
       <div
         ref="tooltipRef"
         class="absolute bg-[color:var(--color-card)] border border-[color:var(--color-border)] text-[color:var(--color-text)] text-xs px-2 py-1 rounded shadow opacity-0 transition-opacity duration-200 pointer-events-none"
       ></div>
+
+      <!-- TODO: K 線圖正式重構時，評估改用 Skeleton Loading UI -->
+      <BaseLoading
+        :is-loading="isLoading"
+        message="價格資料載入中…"
+      ></BaseLoading>
     </div>
 
     <!-- 下方技術指標小卡 -->
@@ -40,7 +45,7 @@
 <script setup>
 import * as d3 from "d3";
 import { ref, watch, onMounted, onBeforeUnmount, nextTick, computed } from "vue";
-import LoadingModal from "@/components/common/global/LoadingModal.vue";
+import BaseLoading from "@/components/ui/BaseLoading.vue";
 import IndicatorSummaryCards from "@/components/Stock-detail/price-chart-card/IndicatorSummaryCards.vue";
 import { useQueryStockStore } from "@/stores/queryStock";
 
@@ -119,7 +124,7 @@ function paramsForRange(range) {
 
 // 呼叫後端依「參數」回傳完整區間
 async function fetchStockData(params = {}) {
-  isLoading.value = true;  // 使用 LoadingModal
+  isLoading.value = true; // 顯示圖表區域的局部 Loading
   const key = makeKey(symbol.value, params);
 
   if (cacheMap.has(key)) {  // 快取命中 → 直接用

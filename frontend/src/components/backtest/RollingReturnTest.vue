@@ -1,5 +1,4 @@
 <template>
-  <LoadingModal :open="isLoading" message="股票資訊載入中"></LoadingModal>
   <div class="card-theme rounded-2xl shadow p-6">
     <div class="flex items-center justify-between mb-3">
       <h3 class="font-medium">📊 滾動報酬率比較</h3>
@@ -114,8 +113,19 @@
 
       <!-- 右：圖表區（目前只放占位） -->
       <section class="lg:col-span-8">
-        <div class="h-full min-h-72 rounded-lg border border-dashed border-[color:var(--color-border)] bg-[color:var(--color-card)] flex items-center justify-center flex-col">
-          <div ref="containerRef"></div>
+        <div
+          class="relative flex h-full min-h-72 flex-col items-center justify-center rounded-lg border border-dashed border-[color:var(--color-border)] bg-[color:var(--color-card)]"
+        >
+          <div
+            ref="containerRef"
+            :aria-busy="isLoading"
+          ></div>
+
+          <!-- TODO: 滾動報酬率元件重構時，區分股票代號驗證與歷史資料載入狀態 -->
+          <BaseLoading
+            :is-loading="isLoading"
+            message="股票資訊載入中…"
+          ></BaseLoading>
           <!-- <div class="text-[color:var(--color-secondary)] opacity-70 my-2">[Index Chart Demo：此圖未與專案資料綁定，僅用作示意]</div> -->
         </div>
       </section>
@@ -125,10 +135,13 @@
 
 <script setup>
 import { ref, onMounted, watch, computed } from "vue";
-import LoadingModal from "@/components/common/global/LoadingModal.vue";
 import * as d3 from "d3";
 import { fetchStockSeries, fetchSymbolProfile } from "@/api/stocksApi";
 
+import BaseLoading from "@/components/ui/BaseLoading.vue";
+
+// TODO: 後續重構時，將驗證代號與圖表資料讀取拆成獨立 Loading 狀態
+// addCustomSymbol() 與 refresh() 都直接操作同一個 Boolean，如果兩者非同步工作重疊，可能互相提前關閉 Loading
 const isLoading = ref(false);
 
 const isLogOptions = [
@@ -233,7 +246,7 @@ async function addCustomSymbol() {
 
   // 先向後端驗證是否為存在的代號（避免 regex 通過但實際查無此股）
   try {
-    // 立刻有回饋（或直接用 isLoading 顯示 LoadingModal）
+    // 查詢代號時顯示 Toast，並啟用局部 Loading
     isLoading.value = true;
     showToast("正在查詢代號…", 1200);
     const prof = await fetchSymbolProfile(core);
@@ -643,7 +656,7 @@ async function refresh() {
     retryAttempts += 1;
     showToast("第一次載入歷史資料，時間較久，請稍候…");
     retryTimer = setTimeout(() => { refresh(); }, 4000);  // 短延遲重試
-    // 保持 LoadingModal 不關閉
+    // 保持局部 Loading 顯示，直到重試完成
   } else {
     retryAttempts = 0;
     isLoading.value = false;
