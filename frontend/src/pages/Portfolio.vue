@@ -34,7 +34,7 @@
     <!-- 二樓：投資分布圖＋資產變化折線圖 -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <!-- 左側：投資分布圖 -->
-      <ShareholdingRatioChart :isTotalValueHidden="isHidden"></ShareholdingRatioChart>
+      <ssetAllocationCard :isTotalValueHidden="isHidden"></ssetAllocationCard>
 
       <!-- 右側：資產變化折線圖 -->
       <PersonalAssetsChart :isTotalValueHidden="isHidden"></PersonalAssetsChart>
@@ -60,7 +60,7 @@ import { ref } from "vue";
 
 import EditHoldingModal from "@/components/portfolio/modals/EditHoldingModal.vue";
 import SummaryCards from "@/components/portfolio/SummaryCards.vue";
-import ShareholdingRatioChart from "@/components/portfolio/ShareholdingRatioChart.vue";
+import ssetAllocationCard from "@/components/portfolio/AssetAllocationCard.vue";
 import PersonalAssetsChart from "@/components/portfolio/PersonalAssetsChart.vue";
 import HoldingDetails from "@/components/portfolio/HoldingDetails.vue";
 

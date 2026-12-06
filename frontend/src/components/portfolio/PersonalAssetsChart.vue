@@ -1,354 +1,542 @@
 <template>
-  <div class="lg:col-span-2 card-theme rounded-2xl shadow p-4">
-    <div class="flex items-center justify-between mb-3">
-      <h3 class="font-medium text-[color:var(--color-secondary)]">
-        個人資產變化趨勢 📈
-      </h3>
+  <div class="rounded-2xl bg-surface p-4 text-foreground shadow lg:col-span-2">
+    <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <h3 class="font-medium text-foreground-muted">個人資產變化趨勢 📈</h3>
 
-      <div class="flex gap-2 text-xs text-[color:var(--color-secondary)]">
-        <div v-for="range in ranges" :key="range.value">
+      <!-- 時間範圍 -->
+      <div
+        role="group"
+        aria-label="資產走勢時間範圍"
+        class="flex flex-wrap items-center gap-1 text-xs text-foreground-muted"
+      >
+        <template
+          v-for="(range, index) in RANGE_OPTIONS"
+          :key="range.value"
+        >
           <button
+            type="button"
+            :aria-pressed="selectedRange === range.value"
+            class="cursor-pointer rounded-sm transition-colors duration-200 hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            :class="selectedRange === range.value ? 'font-semibold text-brand' : ''"
             @click="selectedRange = range.value"
-            class="hover:text-[color:var(--color-primary)] transition-all duration-200 cursor-pointer"
-            :class="selectedRange === range.value ? 'font-semibold text-[color:var(--color-primary)]' : ''"
           >
             {{ range.label }}
-          </button>｜
+          </button>
+
+          <span
+            v-if="index < RANGE_OPTIONS.length - 1"
+            aria-hidden="true"
+          >
+            ｜
+          </span>
+        </template>
+      </div>
+    </div>
+
+    <!-- 圖表與圖例 -->
+    <div class="rounded-lg border border-border bg-surface p-3">
+      <div
+        ref="chartContainerRef"
+        class="relative h-56 w-full"
+      >
+        <svg
+          ref="svgRef"
+          role="img"
+          :aria-label="
+            props.isTotalValueHidden ? '個人資產變化趨勢圖，金額已隱藏' : '個人資產變化趨勢圖'
+          "
+          class="block h-full w-full"
+        ></svg>
+
+        <div
+          v-if="filteredData.length < 2"
+          class="pointer-events-none absolute inset-0 flex items-center justify-center bg-surface/90 text-sm text-foreground-muted"
+        >
+          暫無足夠的資產歷史資料
+        </div>
+      </div>
+
+      <!-- 圖例 -->
+      <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground-muted">
+        <div
+          v-for="bank in banks"
+          :key="bank"
+          class="flex items-center gap-1"
+        >
+          <span
+            aria-hidden="true"
+            class="size-3 shrink-0 rounded-sm"
+            :style="{ backgroundColor: getBankColor(bank) }"
+          ></span>
+
+          <span>{{ bank }}</span>
         </div>
       </div>
     </div>
 
-    <div
-      ref="chartContainerRef"
-      class="h-64 w-full rounded-lg border border-[color:var(--color-border)] bg-[color:var(--color-card)] p-3 relative"
-    >
-      <svg ref="svgRef" class="w-full h-full"></svg>
-      <div
-        ref="tooltipRef"
-        class="absolute bg-[color:var(--color-card)] border border-[color:var(--color-border)] text-[color:var(--color-text)] text-xs px-2 py-1 rounded shadow opacity-0 transition-opacity duration-200 pointer-events-none"
-      ></div>
-    </div>
+    <!-- 區間統計 -->
+    <div class="mt-3 grid grid-cols-2 gap-3 text-sm text-foreground-muted">
+      <div>（預留文字空間）</div>
 
-    <div class="mt-3 grid grid-cols-2 gap-3 text-sm text-[color:var(--color-secondary)]">
-      <div class="text-gray-500">（預留文字空間）</div>
-      <div class="text-right">此區間資產變動：
+      <div class="text-right">
+        此區間資產變動：
+
         <span
-          class="font-semibold ml-1.5"
-          :class="[
-            changePercent < 0
-              ? 'text-[color:var(--color-line3)]'
-              : 'text-[color:var(--color-line2)]'
-          ]"
+          class="ml-1.5 font-semibold"
+          :class="
+            changePercent === null
+              ? 'text-foreground-muted'
+              : changePercent < 0
+                ? 'text-loss'
+                : 'text-gain'
+          "
         >
-          {{ changePercent < 0 ? "" : "+" }}{{ (changePercent * 100).toFixed(2) }}%
+          {{ changePercent === null ? "—" : formatSignedPercentage(changePercent) }}
         </span>
       </div>
     </div>
+
+    <!-- Tooltip -->
+    <BaseTooltip
+      :is-open="hoveredDatum !== null"
+      :x="tooltipPosition.x"
+      :y="tooltipPosition.y"
+      :placement-key="hoveredDatum?.date.getTime() ?? null"
+    >
+      <template v-if="hoveredDatum">
+        <div class="min-w-36 space-y-1 text-xs">
+          <div class="font-semibold">
+            {{ formatChartDate(hoveredDatum.date) }}
+          </div>
+
+          <div
+            v-for="bank in banks"
+            :key="bank"
+          >
+            <span :style="{ color: getBankColor(bank) }">●</span>
+            {{ bank }}：{{ formatTooltipValue(hoveredDatum, bank) }}
+          </div>
+
+          <div class="border-t border-border pt-1 font-semibold">
+            總資產：
+            {{
+              props.isTotalValueHidden ? "＊＊＊" : `${formatAmount(hoveredDatum.totalValue)} 元`
+            }}
+          </div>
+        </div>
+      </template>
+    </BaseTooltip>
   </div>
 </template>
 
 <script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import * as d3 from "d3";
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from "vue";
 
+import { BANK_COLORS } from "@/constants/bankColors";
+import { formatAmount, formatSignedPercentage } from "@/utils/format/number";
 import { usePersonalAssetsStore } from "@/stores/personalAssets";
+
 import type { PersonalAssetsParsedRow } from "@/types/personalAssets";
-import bankColors from "@/constants/bankColors";
 
-const personalAssets = usePersonalAssetsStore();
+import BaseTooltip from "@/components/ui/BaseTooltip.vue";
 
-const props = defineProps({
-  isTotalValueHidden: {
-    type: Boolean,
-    default: false
-  }
-});
+interface AssetLinePoint {
+  date: Date;
+  value: number | null;
+}
 
-const chartContainerRef = ref<HTMLElement | null>(null);
-const svgRef = ref<SVGSVGElement | null>(null);
-const tooltipRef = ref<HTMLElement | null>(null);
-const selectedRange = ref<"7d" | "30d" | "3m" | "6m" | "1y" | "5y" | "max">("6m");
-const transitionDuration = 1000;  // 動畫過渡時間
+interface ContainerSize {
+  width: number;
+  height: number;
+}
 
-const startTotalValue = ref(0);
-const endTotalValue = ref(0);
-const changePercent = computed(() => {
-  if (!endTotalValue.value || !startTotalValue.value) return 0;
-  return (endTotalValue.value - startTotalValue.value) / startTotalValue.value;
-});
+interface PointerPosition {
+  x: number;
+  y: number;
+}
 
-const ranges = [
+const MARGIN = {
+  top: 16,
+  right: 28,
+  bottom: 24,
+  left: 64,
+} as const;
+
+const RANGE_OPTIONS = [
   { label: "1 週", value: "7d" },
   { label: "1 個月", value: "30d" },
   { label: "1 季", value: "3m" },
   { label: "半年", value: "6m" },
   { label: "1 年", value: "1y" },
   { label: "5 年", value: "5y" },
-  { label: "最久", value: "max" }
+  { label: "最久", value: "max" },
 ] as const;
 
-// 整理資料：將日期解析成 Date + 取得資產總值
-const parsedData = computed(() => personalAssets.parsedRows);
+type AssetRange = (typeof RANGE_OPTIONS)[number]["value"];
 
-// 取得所有銀行欄位（包含"當日持股市值"）
-const banks = computed(() => personalAssets.bankKeys);
-
-// 根據選擇的區間過濾資料
-const filteredData = computed<PersonalAssetsParsedRow[]>(() => {
-  const dataArr = parsedData.value;
-  if (dataArr.length === 0) { return []; }
-
-  const firstDate = dataArr.find((d) => d.date)?.date;
-  if (!firstDate) { return []; }
-
-  const now = dataArr.at(-1)?.date || new Date();
-  let cutoff: Date;
-  switch (selectedRange.value) {
-    case "7d":  cutoff = d3.timeDay.offset(now,   -7); break;
-    case "30d": cutoff = d3.timeDay.offset(now,  -30); break;
-    case "3m":  cutoff = d3.timeMonth.offset(now, -3); break;
-    case "6m":  cutoff = d3.timeMonth.offset(now, -6); break;
-    case "1y":  cutoff = d3.timeYear.offset(now,  -1); break;
-    case "5y":  cutoff = d3.timeYear.offset(now,  -5); break;
-    default:    cutoff = firstDate; break;
-  }
-  return parsedData.value.filter((d) => d.date && d.date >= cutoff);
-});
-
-
-// D3 繪圖函式
-function drawChart(data: PersonalAssetsParsedRow[]) {
-  if (!svgRef.value || !chartContainerRef.value) { return; }
-  if (data.length === 0) { return; }
-
-  const svg = d3.select(svgRef.value);
-  svg.selectAll("*").remove();
-
-  const width = chartContainerRef.value.clientWidth;
-  const height = chartContainerRef.value.clientHeight;
-  const margin = { top: 10, right: 60, bottom: 40, left: 60 };
-
-  startTotalValue.value = data[0]?.totalValue ?? 0;  // 區間最初日總資產
-  endTotalValue.value = data.at(-1)?.totalValue ?? 0;  // 區間最末日總資產
-
-  const xScale = d3.scaleTime()
-                   .domain(d3.extent(data, (d) => d.date) as [Date, Date])
-                   .range([margin.left, width - margin.right])
-                   .nice();
-
-  const yScale = d3.scaleLinear()
-                   .domain([0, d3.max(data, (d) => d.totalValue) ?? 0])
-                   .range([height - margin.bottom - 30, margin.top])
-                   .nice();
-
-  // 根據「隱藏總市值」決定 y軸（畫刻度）用哪種 yScale
-  const yScaleForYAxis = props.isTotalValueHidden
-                           ? d3.scaleLinear()
-                               .domain([0, 1])
-                               .range(yScale.range())
-                           : yScale;
-
-  const lineGen = d3.line<{ date: Date; value: number | null}>()
-                    .defined((d) => d.value !== null)
-                    .x(d => xScale(d.date))
-                    .y(d => yScale(d.value as number))
-                    .curve(d3.curveMonotoneX);
-
-  // dots 容器
-  const dotsGroup = svg.append("g");
-
-  // 為每間銀行畫線
-  banks.value.forEach((bank) => {
-    const depositInTheBank = data.map((d) => ({
-      date: d.date,
-      value: d.values[bank] ?? null
-    }));
-
-    const path = svg.append("path")
-                    .datum(depositInTheBank)
-                    .attr("fill", "none")
-                    .attr("stroke", bankColors[bank] || "#000000")
-                    .attr("stroke-width", 2)
-                    .attr("d", lineGen);
-
-    // 動畫效果
-    const totalLength = (path.node() as SVGPathElement).getTotalLength();
-    path.attr("stroke-dasharray", `${totalLength} ${totalLength}`)
-        .attr("stroke-dashoffset", totalLength)
-        .transition()
-        .duration(transitionDuration)
-        .ease(d3.easeCubicOut)
-        .attr("stroke-dashoffset", 0);
-
-    dotsGroup.append("circle")
-             .attr("r", 4)
-             .attr("fill", bankColors[bank] || "#000000")
-             .style("opacity", 0)
-             .attr("class", `dot-${bank}`);
-  });
-
-  // 加上座標軸
-  const xAxis = d3.axisBottom(xScale)
-                  .ticks(6)
-                  .tickFormat((domainValue, index) =>
-                    domainValue instanceof Date
-                      ? d3.timeFormat("%Y/%m/%d")(domainValue)
-                      : ""
-                  );
-
-  // y 軸依據 isTotalValueHidden 切換顯示「金額」或「百分比」
-  let yAxis;
-
-  if (props.isTotalValueHidden) {
-    // 隱藏總市值 → y 軸 0%～100%
-    const percentTicks = [0, 0.2, 0.4, 0.6, 0.8, 1];
-    yAxis = d3.axisLeft(yScaleForYAxis)
-              .tickValues(percentTicks)
-              .tickFormat((d) => `${(Number(d) * 100).toFixed(0)}%`);
-  } else {
-    // 一般模式 → 顯示金額
-    yAxis = d3.axisLeft(yScaleForYAxis)
-              .ticks(5)
-              .tickFormat((d) => Number(d).toLocaleString());
-  }
-
-  svg.append("g")
-     .attr("transform", `translate(0, ${height - margin.bottom - 30})`)
-     .call(xAxis)
-     .attr("color", "var(--color-text)")
-     .attr("opacity", 0.6);
-
-  svg.append("g")
-     .attr("transform", `translate(${margin.left},0)`)
-     .call(yAxis)
-     .attr("color", "var(--color-text)")
-     .attr("opacity", 0.6);
-
-
-  // Tooltip
-  if (!tooltipRef.value) { return; }
-  const tip = d3.select(tooltipRef.value);
-  const bisect = d3.bisector<PersonalAssetsParsedRow, Date>((d) => d.date).left;
-
-  const crosshair = svg.append("line")
-                       .attr("stroke", "var(--color-border)")
-                       .attr("stroke-width", 1)
-                       .attr("y1", margin.top)
-                       .attr("y2", height - margin.bottom)
-                       .style("opacity", 0);
-
-  const overlay = svg.append("rect")
-                     .attr("fill", "transparent")
-                     .attr("width", width)
-                     .attr("height", height)
-                     .on("mousemove", function (e: MouseEvent) {
-                       const [mx] = d3.pointer(e, this);
-                       const xDate = xScale.invert(mx);
-                       const i = bisect(data, xDate);
-                       const d = data[Math.min(Math.max(i, 0), data.length - 1)];
-                       if (!d) { return; }
-
-                       // crosshair 與 dot 平滑顯示
-                       crosshair.transition()
-                                .duration(80)
-                                .attr("x1", xScale(d.date))
-                                .attr("x2", xScale(d.date))
-                                .style("opacity", 0.6);
-
-                       // 更新所有 dots 的位置
-                       banks.value.forEach((bank) => {
-                         const val = d.values[bank];
-                         const dot = svg.select(`.dot-${bank}`);
-                         if (val != null) {
-                           dot.transition()
-                              .duration(150)
-                              .ease(d3.easeCubicOut)
-                              .attr("cx", xScale(d.date))
-                              .attr("cy", yScale(val))
-                              .style("opacity", 1);
-                         } else {
-                           dot.style("opacity", 0);
-                         }
-                       });
-
-                       // Tooltip 內容
-                       const rows = banks.value
-                         .map((bank) => {
-                           const val = d.values[bank];
-                           return `<div><span style="color: ${bankColors[bank]};">●</span> ${bank}: ${val != null ? val.toLocaleString() + " 元" : "-"}</div>`;
-                         })
-                         .join("");
-                       const totalStr = `<div class="mt-1"><strong>總資產：</strong>${d.totalValue.toLocaleString()} 元</div>`;
-
-                       // Tooltip 防溢出邏輯
-                       const tipWidth = 160;
-                       const tipHeight = 80;
-                       let tipX = xScale(d.date) + 40;
-                       let tipY = yScale(d.totalValue) - 60;
-                       if (tipX + tipWidth > width) tipX = xScale(d.date) - tipWidth - 20;  // 避免超出右側
-                       if (tipY < 0) tipY = yScale(d.totalValue) + 20;
-
-                       tip.html(`
-                            <strong>${d3.timeFormat("%Y/%m/%d")(d.date)} <span class="text-[10px] font-medium">(${d3.timeFormat("%a")(d.date)}.)</span></strong>
-                            ${rows}
-                            ${totalStr}
-                          `)
-                          .transition()
-                          .duration(150)
-                          .ease(d3.easeCubicOut)
-                          .style("opacity", 1)
-                          .style("left", `${tipX}px`)
-                          .style("top", `${tipY}px`);
-                     })
-                     .on("mouseleave", () => {
-                       tip.transition().duration(200).style("opacity", 0);
-                       crosshair.transition().duration(150).style("opacity", 0);
-                       svg.selectAll("circle").transition().duration(150).style("opacity", 0);
-                     });
-
-  // 圖例
-  const legend = svg.append("g").attr("transform", `translate(10, ${height - margin.bottom})`);
-  banks.value.concat(["總資產"]).forEach((bank, i) => {
-    const g = legend.append("g")
-                    .attr("transform", `translate(${i * 100}, 0)`);
-    g.append("rect")
-     .attr("width", 12)
-     .attr("height", 12)
-     .attr("fill", bankColors[bank] || "#000000");
-    g.append("text")
-     .attr("x", 16)
-     .attr("y", 10)
-     .text(bank)
-     .attr("font-size", 12)
-     .attr("fill", "var(--color-text)");
-  });
-}
-
-// 監聽 filteredData 與 resize
-const resizeObserver = new ResizeObserver(() => drawChart(filteredData.value));
-
-// 監聽切換區間時重畫
-watch(filteredData, (val) => {
-  nextTick(() => drawChart(val));
-}, { immediate: true });
-
-// 監聽「是否隱藏總市值」，切換時重畫 y 軸刻度
-watch(
-  () => props.isTotalValueHidden,
-  () => {
-    nextTick(() => drawChart(filteredData.value));
-  }
+const props = withDefaults(
+  defineProps<{
+    isTotalValueHidden?: boolean;
+  }>(),
+  {
+    isTotalValueHidden: false,
+  },
 );
 
-// Resize + 初始繪圖
+const personalAssetsStore = usePersonalAssetsStore();
+
+const selectedRange = ref<AssetRange>("6m");
+
+const chartContainerRef = ref<HTMLDivElement | null>(null);
+const svgRef = ref<SVGSVGElement | null>(null);
+
+const containerSize = ref<ContainerSize>({ width: 0, height: 0 });
+
+const hoveredDatum = ref<PersonalAssetsParsedRow | null>(null);
+const tooltipPosition = ref<PointerPosition>({ x: 0, y: 0 });
+
+let resizeObserver: ResizeObserver | null = null;
+
+const formatChartDate = d3.timeFormat("%Y/%m/%d");
+
+const axisAmountFormatter = new Intl.NumberFormat("zh-TW", {
+  maximumFractionDigits: 0,
+});
+
+// 依日期排序，避免時間軸與區間計算受到原始資料順序影響
+const parsedData = computed<PersonalAssetsParsedRow[]>(() =>
+  [...personalAssetsStore.parsedRows]
+    .filter((row) => !Number.isNaN(row.date.getTime()))
+    .sort((a, b) => a.date.getTime() - b.date.getTime()),
+);
+
+// 所有資產欄位
+const banks = computed(() => personalAssetsStore.bankKeys);
+
+/** 根據時間範圍取得區間起始日。 */
+function getRangeStartDate(range: AssetRange, baseDate: Date, firstDate: Date): Date {
+  switch (range) {
+    case "7d":
+      return d3.timeDay.offset(baseDate, -7);
+
+    case "30d":
+      return d3.timeDay.offset(baseDate, -30);
+
+    case "3m":
+      return d3.timeMonth.offset(baseDate, -3);
+
+    case "6m":
+      return d3.timeMonth.offset(baseDate, -6);
+
+    case "1y":
+      return d3.timeYear.offset(baseDate, -1);
+
+    case "5y":
+      return d3.timeYear.offset(baseDate, -5);
+
+    case "max":
+      return firstDate;
+  }
+}
+
+/** 目前顯示區間的歷史資產資料。 */
+const filteredData = computed<PersonalAssetsParsedRow[]>(() => {
+  const firstDatum = parsedData.value[0];
+  const lastDatum = parsedData.value.at(-1);
+
+  if (!firstDatum || !lastDatum) {
+    return [];
+  }
+
+  const cutoffDate = getRangeStartDate(selectedRange.value, lastDatum.date, firstDatum.date);
+
+  return parsedData.value.filter((datum) => datum.date >= cutoffDate);
+});
+
+/** 區間總資產變動率。 */
+const changePercent = computed<number | null>(() => {
+  const firstDatum = filteredData.value[0];
+  const lastDatum = filteredData.value.at(-1);
+
+  if (!firstDatum || !lastDatum || filteredData.value.length < 2) {
+    return null;
+  }
+
+  if (firstDatum.totalValue <= 0) {
+    return null;
+  }
+
+  return (lastDatum.totalValue - firstDatum.totalValue) / firstDatum.totalValue;
+});
+
+/** 取得銀行或資產項目對應顏色。 */
+function getBankColor(bank: string): string {
+  return BANK_COLORS[bank] ?? "var(--color-chart-10)";
+}
+
+/** 取得有效的資產數值，缺少資料時回傳 null。 */
+function getAssetValue(datum: PersonalAssetsParsedRow, bank: string): number | null {
+  const value = datum.values[bank];
+
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** 格式化 Tooltip 金額，並遵守隱藏總市值的設定。 */
+function formatTooltipValue(datum: PersonalAssetsParsedRow, bank: string): string {
+  if (props.isTotalValueHidden) {
+    return "＊＊＊";
+  }
+
+  const value = getAssetValue(datum, bank);
+
+  return value === null ? "—" : `${formatAmount(value)} 元`;
+}
+
+/** 畫出多序列資產折線圖。 */
+function drawChart(): void {
+  const svgElement = svgRef.value;
+
+  if (!svgElement) {
+    return;
+  }
+
+  const svg = d3.select(svgElement);
+
+  // 先清除舊圖，避免沒有資料時殘留上一張圖
+  svg.selectAll("*").interrupt().remove();
+  hoveredDatum.value = null;
+
+  const data = filteredData.value;
+  const bankKeys = banks.value;
+
+  const { width, height } = containerSize.value;
+
+  if (
+    data.length < 2
+    || width <= MARGIN.left + MARGIN.right
+    || height <= MARGIN.top + MARGIN.bottom
+  ) {
+    return;
+  }
+
+  const firstDatum = data[0];
+  const lastDatum = data.at(-1);
+
+  if (!firstDatum || !lastDatum) {
+    return;
+  }
+
+  const plotRight = width - MARGIN.right;
+  const plotBottom = height - MARGIN.bottom;
+
+  svg.attr("viewBox", `0 0 ${width} ${height}`);
+
+  // X 軸：時間
+  const xScale = d3
+    .scaleTime()
+    .domain([firstDatum.date, lastDatum.date])
+    .range([MARGIN.left, plotRight])
+    .nice();
+
+  // Y 軸：保留原本以總資產最大值為上界的顯示方式
+  const maxTotalValue = d3.max(data, (datum) => datum.totalValue) ?? 0;
+
+  const yScale = d3
+    .scaleLinear()
+    .domain([0, Math.max(1, maxTotalValue)])
+    .range([plotBottom, MARGIN.top])
+    .nice();
+
+  // X 軸刻度
+  const xAxis = d3
+    .axisBottom(xScale)
+    .ticks(width < 560 ? 3 : 5)
+    .tickSizeOuter(0)
+    .tickFormat((value) => (value instanceof Date ? formatChartDate(value) : ""));
+
+  // 隱藏總市值時，不顯示金額刻度
+  // 注意：不使用假的 0%～100% 軸，因為圖表沒有進行百分比正規化
+  const yAxis = d3
+    .axisLeft(yScale)
+    .ticks(5)
+    .tickSizeOuter(0)
+    .tickFormat((value) =>
+      props.isTotalValueHidden ? "" : axisAmountFormatter.format(Number(value)),
+    );
+
+  svg
+    .append("g")
+    .attr("transform", `translate(0, ${plotBottom})`)
+    .attr("color", "var(--color-foreground-muted)")
+    .call(xAxis)
+    .selectAll("text")
+    .attr("font-size", 10);
+
+  svg
+    .append("g")
+    .attr("transform", `translate(${MARGIN.left}, 0)`)
+    .attr("color", "var(--color-foreground-muted)")
+    .call(yAxis)
+    .selectAll("text")
+    .attr("font-size", 10);
+
+  // 多序列折線，保留 null 代表資料缺口
+  const lineGenerator = d3
+    .line<AssetLinePoint>()
+    .defined((point) => point.value !== null && Number.isFinite(point.value))
+    .x((point) => xScale(point.date))
+    .y((point) => yScale(point.value ?? 0))
+    .curve(d3.curveMonotoneX);
+
+  const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  for (const bank of bankKeys) {
+    const lineData: AssetLinePoint[] = data.map((datum) => ({
+      date: datum.date,
+      value: getAssetValue(datum, bank),
+    }));
+
+    const pathData = lineGenerator(lineData);
+
+    if (!pathData) {
+      continue;
+    }
+
+    const path = svg
+      .append("path")
+      .attr("d", pathData)
+      .attr("fill", "none")
+      .attr("stroke", getBankColor(bank))
+      .attr("stroke-width", 2)
+      .attr("stroke-linejoin", "round")
+      .attr("stroke-linecap", "round")
+      .attr("pointer-events", "none");
+
+    // 折線繪製動畫；尊重使用者的減少動態效果設定
+    if (!prefersReducedMotion) {
+      path
+        .attr("pathLength", 1)
+        .attr("stroke-dasharray", "1")
+        .attr("stroke-dashoffset", 1)
+        .transition()
+        .duration(1000)
+        .ease(d3.easeCubicOut)
+        .attr("stroke-dashoffset", 0);
+    }
+  }
+
+  // Crosshair
+  const crosshair = svg
+    .append("line")
+    .attr("y1", MARGIN.top)
+    .attr("y2", plotBottom)
+    .attr("stroke", "var(--color-border-strong)")
+    .attr("stroke-width", 1)
+    .attr("opacity", 0)
+    .attr("pointer-events", "none");
+
+  // 每條折線對應一個 hover dot
+  const dots = svg
+    .append("g")
+    .selectAll<SVGCircleElement, string>("circle")
+    .data(bankKeys)
+    .join("circle")
+    .attr("r", 4)
+    .attr("fill", (bank) => getBankColor(bank))
+    .attr("opacity", 0)
+    .attr("pointer-events", "none");
+
+  const bisector = d3.bisector<PersonalAssetsParsedRow, number>((datum) => datum.date.getTime());
+
+  // 滑鼠互動區域
+  svg
+    .append("rect")
+    .attr("x", MARGIN.left)
+    .attr("y", MARGIN.top)
+    .attr("width", plotRight - MARGIN.left)
+    .attr("height", plotBottom - MARGIN.top)
+    .attr("fill", "transparent")
+    .style("cursor", "crosshair")
+    .on("mousemove", (event: MouseEvent) => {
+      const [pointerX] = d3.pointer(event, svgElement);
+
+      const clampedX = Math.min(Math.max(pointerX, MARGIN.left), plotRight);
+      const pointerDate = xScale.invert(clampedX);
+
+      const index = bisector.center(data, pointerDate.getTime());
+      const datum = data[index];
+
+      if (!datum) {
+        return;
+      }
+
+      const datumX = xScale(datum.date);
+
+      crosshair.attr("x1", datumX).attr("x2", datumX).attr("opacity", 0.6);
+
+      dots
+        .attr("cx", datumX)
+        .attr("cy", (bank) => {
+          const value = getAssetValue(datum, bank);
+          return value === null ? 0 : yScale(value);
+        })
+        .attr("opacity", (bank) => (getAssetValue(datum, bank) === null ? 0 : 1));
+
+      hoveredDatum.value = datum;
+      tooltipPosition.value = {
+        x: event.clientX,
+        y: event.clientY,
+      };
+    })
+    .on("mouseleave", () => {
+      hoveredDatum.value = null;
+      crosshair.attr("opacity", 0);
+      dots.attr("opacity", 0);
+    });
+}
+
+/** 更新圖表容器尺寸。 */
+function updateContainerSize(): void {
+  const element = chartContainerRef.value;
+
+  if (!element) {
+    return;
+  }
+
+  const width = element.clientWidth;
+  const height = element.clientHeight;
+
+  if (width === containerSize.value.width && height === containerSize.value.height) {
+    return;
+  }
+
+  containerSize.value = { width, height };
+}
+
+// 資料、區間、隱私設定或尺寸改變時更新圖表
+watch([filteredData, banks, () => props.isTotalValueHidden, containerSize], drawChart, {
+  flush: "post",
+});
+
 onMounted(() => {
-  personalAssets.init();
-  nextTick(() => drawChart(filteredData.value));
-  if (chartContainerRef.value) { resizeObserver.observe(chartContainerRef.value); }
+  personalAssetsStore.init();
+
+  updateContainerSize();
+
+  const element = chartContainerRef.value;
+
+  if (!element || typeof ResizeObserver === "undefined") {
+    return;
+  }
+
+  resizeObserver = new ResizeObserver(updateContainerSize);
+  resizeObserver.observe(element);
 });
 
 onBeforeUnmount(() => {
-  resizeObserver.disconnect();
+  resizeObserver?.disconnect();
+  d3.select(svgRef.value).selectAll("*").interrupt();
 });
 </script>
 
