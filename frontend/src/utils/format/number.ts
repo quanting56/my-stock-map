@@ -1,4 +1,18 @@
 // ===============
+// 一般數值 Number
+// ===============
+
+const numberFormatter = new Intl.NumberFormat("zh-TW", {
+  useGrouping: true,
+  maximumFractionDigits: 2,
+});
+
+/** 格式化一般數值，例如 `1234.5` → `1,234.5`。 */
+export function formatNumber(value: number): string {
+  return numberFormatter.format(value);
+}
+
+// ===============
 // 數量 Quantity
 // ===============
 

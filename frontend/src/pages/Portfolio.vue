@@ -37,7 +37,7 @@
       <ssetAllocationCard :isTotalValueHidden="isHidden"></ssetAllocationCard>
 
       <!-- 右側：資產變化折線圖 -->
-      <PersonalAssetsChart :isTotalValueHidden="isHidden"></PersonalAssetsChart>
+      <PersonalAssetsTrendCard :isTotalValueHidden="isHidden"></PersonalAssetsTrendCard>
     </div>
 
     <!-- 三樓：持股明細表 -->
@@ -61,7 +61,7 @@ import { ref } from "vue";
 import EditHoldingModal from "@/components/portfolio/modals/EditHoldingModal.vue";
 import SummaryCards from "@/components/portfolio/SummaryCards.vue";
 import ssetAllocationCard from "@/components/portfolio/AssetAllocationCard.vue";
-import PersonalAssetsChart from "@/components/portfolio/PersonalAssetsChart.vue";
+import PersonalAssetsTrendCard from "@/components/portfolio/PersonalAssetsTrendCard.vue";
 import HoldingDetails from "@/components/portfolio/HoldingDetails.vue";
 
 const isHidden = ref(false);
