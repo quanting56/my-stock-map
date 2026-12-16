@@ -76,17 +76,53 @@
         </g>
 
         <!-- Multi-series lines -->
-        <path
-          v-for="line in chartLayout.lines"
-          :key="line.key"
-          :d="line.path"
-          :stroke="line.color"
-          pathLength="1"
-          stroke-width="2"
-          stroke-linejoin="round"
-          stroke-linecap="round"
-          class="multi-series-line pointer-events-none fill-none"
-        ></path>
+        <!-- clipPath 使用與 D3 比例尺相同的 SVG 座標，讓所有實線與虛線同步由左向右顯示 -->
+        <defs>
+          <clipPath
+            :id="clipPathId"
+            clipPathUnits="userSpaceOnUse"
+          >
+            <rect
+              :key="revealKey"
+              :x="MARGIN.left"
+              :y="MARGIN.top"
+              :width="chartLayout.plotWidth"
+              :height="chartLayout.plotHeight"
+              class="multi-series-reveal"
+            ></rect>
+          </clipPath>
+        </defs>
+
+        <g :clip-path="`url(#${clipPathId})`">
+          <template
+            v-for="line in chartLayout.lines"
+            :key="line.key"
+          >
+            <!-- 真實資料區段：實線 -->
+            <path
+              v-if="line.solidPath"
+              :d="line.solidPath"
+              :stroke="line.color"
+              :stroke-width="line.isTotal ? 2.5 : 2"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              class="pointer-events-none fill-none"
+            ></path>
+
+            <!-- 中間缺值區段：內插虛線 -->
+            <path
+              v-for="(gapPath, index) in line.gapPaths"
+              :key="`${line.key}-gap-${index}`"
+              :d="gapPath"
+              :stroke="line.color"
+              :stroke-width="line.isTotal ? 2.5 : 2"
+              stroke-dasharray="5 4"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              class="pointer-events-none fill-none"
+            ></path>
+          </template>
+        </g>
 
         <!-- Hover crosshair and dots -->
         <template v-if="hoveredPoint">
@@ -134,8 +170,8 @@
     <!-- Legend -->
     <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground-muted">
       <div
-        v-for="item in validSeries"
-        :key="item.id"
+        v-for="item in chartSeries"
+        :key="item.key"
         class="flex items-center gap-1"
       >
         <span
@@ -163,15 +199,15 @@
         <!-- Generic fallback Tooltip -->
         <div class="min-w-32 space-y-1 text-xs">
           <div class="font-semibold">
-            {{ formatDate(hoveredDatum.date) }}
+            {{ formatDateWithWeekday(hoveredDatum.date) }}
           </div>
 
           <div
-            v-for="item in validSeries"
-            :key="item.id"
+            v-for="item in chartSeries"
+            :key="item.key"
           >
             <span :style="{ color: item.color }">●</span>
-            {{ item.label }}：{{ getDisplayValue(hoveredDatum, item.id) }}
+            {{ item.label }}：{{ formatTooltipValue(hoveredDatum, item) }}
           </div>
         </div>
       </slot>
@@ -180,10 +216,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from "vue";
 import * as d3 from "d3";
 
-import { formatDate } from "@/utils/format/date";
+import { formatDate, formatDateWithWeekday } from "@/utils/format/date";
 import { formatNumber } from "@/utils/format/number";
 
 import type { MultiSeriesLineDatum, MultiSeriesLineSeries } from "@/types/charts/multiSeriesLine";
@@ -207,6 +243,12 @@ interface PointerPosition {
 interface LinePoint {
   date: Date;
   value: number | null;
+}
+
+/** 圖表內部使用的序列設定，區分一般數值與合計值。 */
+interface ChartSeriesItem extends MultiSeriesLineSeries {
+  key: string;
+  isTotal: boolean;
 }
 
 // ===============
@@ -233,12 +275,16 @@ const props = withDefaults(
     hideValues?: boolean;
     yAxisFormatter?: (value: number) => string;
     emptyText?: string;
+    showTotalLine?: boolean;
+    totalLineLabel?: string;
   }>(),
   {
     yMax: 0,
     hideValues: false,
     yAxisFormatter: formatNumber,
     emptyText: "暫無足夠的資料",
+    showTotalLine: false,
+    totalLineLabel: "總計",
   },
 );
 
@@ -259,6 +305,13 @@ const hoveredDatum = shallowRef<MultiSeriesLineDatum | null>(null);
 const tooltipPosition = ref<PointerPosition>({ x: 0, y: 0 });
 
 let resizeObserver: ResizeObserver | null = null;
+let resizeAnimationTimer: ReturnType<typeof setTimeout> | null = null;
+
+// 同一頁可能有多個圖表，必須避免 SVG clipPath ID 重複
+const clipPathId = `multi-series-line-clip-${useId()}`;
+
+// 變更 key，讓 Vue 重新建立揭露動畫用的 SVG rect
+const revealKey = ref(0);
 
 // ===============
 // D3 helpers
@@ -278,14 +331,40 @@ const validData = computed(() =>
 
 const validSeries = computed(() => props.series.filter((series) => series.id.length > 0));
 
-/** 計算圖表尺寸、比例尺、刻度與 SVG path。 */
+/** 最終要顯示的序列，必要時附加合計總值線。 */
+const chartSeries = computed<ChartSeriesItem[]>(() => {
+  const result: ChartSeriesItem[] = validSeries.value.map((series) => ({
+    ...series,
+    key: `series:${series.id}`,
+    isTotal: false,
+  }));
+
+  const hasTotalData = validData.value.some(
+    (datum) => typeof datum.total === "number" && Number.isFinite(datum.total),
+  );
+
+  if (props.showTotalLine && hasTotalData) {
+    result.push({
+      id: "__total__",
+      key: "total",
+      label: props.totalLineLabel,
+      color: "var(--color-foreground)",
+      isTotal: true,
+    });
+  }
+
+  return result;
+});
+
+/** 計算圖表尺寸、比例尺、刻度、實線與缺值虛線。 */
 const chartLayout = computed(() => {
   const { width, height } = containerSize.value;
   const data = validData.value;
+  const seriesItems = chartSeries.value;
 
   if (
     data.length < 2
-    || validSeries.value.length === 0
+    || seriesItems.length === 0
     || width <= MARGIN.left + MARGIN.right
     || height <= MARGIN.top + MARGIN.bottom
   ) {
@@ -299,11 +378,11 @@ const chartLayout = computed(() => {
     return null;
   }
 
+  // 將所有實際繪製的序列納入 Y 軸範圍，包括選用的合計線
   const validValues = data.flatMap((datum) =>
-    validSeries.value.flatMap((series) => {
-      const value = datum.values[series.id];
-
-      return typeof value === "number" && Number.isFinite(value) ? [value] : [];
+    seriesItems.flatMap((item) => {
+      const value = getSeriesValue(datum, item);
+      return value === null ? [] : [value];
     }),
   );
 
@@ -317,12 +396,14 @@ const chartLayout = computed(() => {
   const plotWidth = plotRight - MARGIN.left;
   const plotHeight = plotBottom - MARGIN.top;
 
+  // X 軸：日期
   const xScale = d3
     .scaleTime()
     .domain([firstDatum.date, lastDatum.date])
     .range([MARGIN.left, plotRight])
     .nice();
 
+  // Y 軸：一般序列與合計線共用數值比例尺
   const minValue = d3.min(validValues) ?? 0;
   const maxValue = d3.max(validValues) ?? 0;
 
@@ -334,6 +415,7 @@ const chartLayout = computed(() => {
     .range([plotBottom, MARGIN.top])
     .nice();
 
+  // 有效資料線：缺值時中斷，保留原本的平滑曲線
   const lineGenerator = d3
     .line<LinePoint>()
     .defined((point) => point.value !== null && Number.isFinite(point.value))
@@ -341,20 +423,60 @@ const chartLayout = computed(() => {
     .y((point) => yScale(point.value ?? 0))
     .curve(d3.curveMonotoneX);
 
-  const lines = validSeries.value
-    .map((series) => {
+  // 缺值補線：只連接缺口前後的有效點，使用直線（線性內插）
+  const gapLineGenerator = d3
+    .line<{ date: Date; value: number }>()
+    .x((point) => xScale(point.date))
+    .y((point) => yScale(point.value))
+    .curve(d3.curveLinear);
+
+  const lines = seriesItems
+    .map((item) => {
       const points: LinePoint[] = data.map((datum) => ({
         date: datum.date,
-        value: datum.values[series.id] ?? null,
+        value: getSeriesValue(datum, item),
       }));
 
+      const solidPath = lineGenerator(points) ?? "";
+      const gapPaths: string[] = [];
+
+      let previousValidIndex: number | null = null;
+
+      for (let index = 0; index < points.length; index += 1) {
+        const currentPoint = points[index];
+
+        if (!currentPoint || currentPoint.value === null) {
+          continue;
+        }
+
+        // 只有兩個有效點之間隔著缺值，才建立虛線
+        if (previousValidIndex !== null && index - previousValidIndex > 1) {
+          const previousPoint = points[previousValidIndex];
+
+          if (previousPoint && previousPoint.value !== null) {
+            const gapPath = gapLineGenerator([
+              { date: previousPoint.date, value: previousPoint.value },
+              { date: currentPoint.date, value: currentPoint.value },
+            ]);
+
+            if (gapPath) {
+              gapPaths.push(gapPath);
+            }
+          }
+        }
+
+        previousValidIndex = index;
+      }
+
       return {
-        key: `${series.id}-${firstDatum.date.getTime()}-${lastDatum.date.getTime()}-${data.length}`,
-        color: series.color,
-        path: lineGenerator(points) ?? "",
+        key: item.key,
+        color: item.color,
+        isTotal: item.isTotal,
+        solidPath,
+        gapPaths,
       };
     })
-    .filter((line) => line.path.length > 0);
+    .filter((line) => line.solidPath.length > 0 || line.gapPaths.length > 0);
 
   const xTicks = xScale.ticks(width < 560 ? 3 : 5).map((date) => ({
     value: date.getTime(),
@@ -392,17 +514,17 @@ const hoveredPoint = computed(() => {
     return null;
   }
 
-  const points = validSeries.value.flatMap((series) => {
-    const value = datum.values[series.id];
+  const points = chartSeries.value.flatMap((item) => {
+    const value = getSeriesValue(datum, item);
 
-    if (typeof value !== "number" || !Number.isFinite(value)) {
+    if (value === null) {
       return [];
     }
 
     return [
       {
-        id: series.id,
-        color: series.color,
+        id: item.key,
+        color: item.color,
         y: layout.yScale(value),
       },
     ];
@@ -418,15 +540,22 @@ const hoveredPoint = computed(() => {
 // Helper functions
 // ===============
 
-/** 預設 Tooltip 的數值文字。 */
-function getDisplayValue(datum: MultiSeriesLineDatum, id: string): string {
+/** 取得一般序列或合計序列的數值，無效數值統一回傳 `null`。 */
+function getSeriesValue(datum: MultiSeriesLineDatum, item: ChartSeriesItem): number | null {
+  const value = item.isTotal ? datum.total : datum.values[item.id];
+
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** 格式化預設 Tooltip 的序列數值，並處理隱私設定及缺值。 */
+function formatTooltipValue(datum: MultiSeriesLineDatum, item: ChartSeriesItem): string {
   if (props.hideValues) {
     return "＊＊＊";
   }
 
-  const value = datum.values[id];
+  const value = getSeriesValue(datum, item);
 
-  return typeof value === "number" && Number.isFinite(value) ? props.yAxisFormatter(value) : "—";
+  return value === null ? "—" : props.yAxisFormatter(value);
 }
 
 // ===============
@@ -489,8 +618,37 @@ function updateContainerSize(): void {
 // Watchers / Lifecycle
 // ===============
 
-// 外部資料、序列或隱私設定變更時，清除舊 Hover
-watch([() => props.data, () => props.series, () => props.hideValues], hideTooltip);
+// 外部資料或序列變更時，清除 Hover 並重新播放折線動畫
+watch(
+  [() => props.data, () => props.series, () => props.showTotalLine, () => props.totalLineLabel],
+  () => {
+    hideTooltip();
+    revealKey.value += 1;
+  },
+);
+
+// 隱私設定變更時，只清除 Hover，不需要重新播放動畫
+watch(() => props.hideValues, hideTooltip);
+
+// 容器寬度改變時，等待縮放暫停後重新播放動畫
+// 避免拖曳視窗期間每個 ResizeObserver 更新都重置動畫
+watch(
+  () => containerSize.value.width,
+  (width, previousWidth) => {
+    if (width <= 0 || previousWidth <= 0 || width === previousWidth) {
+      return;
+    }
+
+    if (resizeAnimationTimer !== null) {
+      clearTimeout(resizeAnimationTimer);
+    }
+
+    resizeAnimationTimer = setTimeout(() => {
+      revealKey.value += 1;
+      resizeAnimationTimer = null;
+    }, 40);
+  },
+);
 
 onMounted(() => {
   updateContainerSize();
@@ -511,26 +669,34 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
+
+  if (resizeAnimationTimer !== null) {
+    clearTimeout(resizeAnimationTimer);
+  }
 });
 </script>
 
 <style scoped>
-.multi-series-line {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  animation: multi-series-line-draw 1s cubic-bezier(0.33, 1, 0.68, 1) forwards;
+.multi-series-reveal {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: multi-series-reveal 1s cubic-bezier(0.33, 1, 0.68, 1) both;
 }
 
-@keyframes multi-series-line-draw {
+@keyframes multi-series-reveal {
+  from {
+    transform: scaleX(0);
+  }
+
   to {
-    stroke-dashoffset: 0;
+    transform: scaleX(1);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .multi-series-line {
+  .multi-series-reveal {
     animation: none;
-    stroke-dashoffset: 0;
+    transform: scaleX(1);
   }
 }
 </style>

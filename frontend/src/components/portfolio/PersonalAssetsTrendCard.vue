@@ -44,31 +44,39 @@
           props.isTotalValueHidden ? '個人資產變化趨勢圖，金額已隱藏' : '個人資產變化趨勢圖'
         "
         empty-text="暫無足夠的資產歷史資料"
+        show-total-line
+        total-line-label="總資產"
       >
         <!-- Portfolio 專用 Tooltip -->
         <template #tooltip="{ datum }">
           <div class="min-w-36 space-y-1 text-xs">
             <div class="font-semibold">
-              {{ formatDate(datum.date) }}
+              {{ formatDateWithWeekday(datum.date) }}
             </div>
 
             <div
-              v-for="series in chartSeries"
-              :key="series.id"
+              v-for="item in getTooltipRows(datum)"
+              :key="item.id"
             >
-              <span :style="{ color: series.color }">●</span>
-              {{ series.label }}：{{ formatTooltipValue(datum, series.id) }}
+              <span
+                aria-hidden="true"
+                :style="{ color: item.color }"
+              >
+                ●
+              </span>
+
+              {{ item.label }}：{{ item.amount }}
+
+              <small
+                v-if="item.ratio !== null"
+                class="ml-0.5 text-[10px] text-foreground-muted"
+              >
+                ({{ item.ratio }})
+              </small>
             </div>
 
             <div class="border-t border-border pt-1 font-semibold">
-              總資產：
-              {{
-                props.isTotalValueHidden
-                  ? "＊＊＊"
-                  : datum.total === undefined
-                    ? "—"
-                    : `${formatAmount(datum.total)} 元`
-              }}
+              總資產：{{ formatTooltipTotal(datum) }}
             </div>
           </div>
         </template>
@@ -104,8 +112,8 @@ import { computed, onMounted, ref } from "vue";
 import * as d3 from "d3";
 
 import { BANK_COLORS } from "@/constants/bankColors";
-import { formatDate } from "@/utils/format/date";
-import { formatAmount, formatSignedPercentage } from "@/utils/format/number";
+import { formatDateWithWeekday } from "@/utils/format/date";
+import { formatAmount, formatPercentage, formatSignedPercentage } from "@/utils/format/number";
 import { usePersonalAssetsStore } from "@/stores/personalAssets";
 
 import type { MultiSeriesLineDatum, MultiSeriesLineSeries } from "@/types/charts/multiSeriesLine";
@@ -148,6 +156,25 @@ const parsedData = computed<PersonalAssetsParsedRow[]>(() =>
 /** 所有銀行及資產項目的識別碼。 */
 const banks = computed(() => personalAssetsStore.bankKeys);
 
+/**
+ * 各資產項目的首次有效紀錄日期，暫作為帳戶啟用日期。
+ *
+ * TODO: 正式後端完成後，改由資產帳戶的啟用及停用日期判斷各日期適用的資產項目，取代首次有效紀錄的推定方式。
+ */
+const bankStartDates = computed<ReadonlyMap<string, number>>(() => {
+  const startDates = new Map<string, number>();
+
+  for (const bank of banks.value) {
+    const firstDatum = parsedData.value.find((datum) => getAssetValue(datum, bank) !== null);
+
+    if (firstDatum) {
+      startDates.set(bank, firstDatum.date.getTime());
+    }
+  }
+
+  return startDates;
+});
+
 /** 目前顯示區間的歷史資產資料。 */
 const filteredData = computed<PersonalAssetsParsedRow[]>(() => {
   const firstDatum = parsedData.value[0];
@@ -167,7 +194,7 @@ const chartData = computed<MultiSeriesLineDatum[]>(() =>
   filteredData.value.map((datum) => ({
     date: datum.date,
     values: datum.values,
-    total: datum.totalValue,
+    total: getCompleteTotal(datum),
   })),
 );
 
@@ -180,25 +207,27 @@ const chartSeries = computed<MultiSeriesLineSeries[]>(() =>
   })),
 );
 
-/** 依總資產最高值設定圖表 Y 軸上界。 */
+/** 依有效總資產的最高值設定圖表 Y 軸上界。 */
 const maxTotalValue = computed(() =>
-  filteredData.value.reduce((max, datum) => Math.max(max, datum.totalValue), 0),
+  chartData.value.reduce((max, datum) => Math.max(max, datum.total ?? 0), 0),
 );
 
-/** 區間總資產變動率。 */
+/** 區間總資產變動率；起訖資料不完整時不計算。 */
 const changePercent = computed<number | null>(() => {
-  const firstDatum = filteredData.value[0];
-  const lastDatum = filteredData.value.at(-1);
+  const data = chartData.value;
 
-  if (!firstDatum || !lastDatum || filteredData.value.length < 2) {
+  if (data.length < 2) {
     return null;
   }
 
-  if (firstDatum.totalValue <= 0) {
+  const firstTotal = data[0]?.total;
+  const lastTotal = data.at(-1)?.total;
+
+  if (typeof firstTotal !== "number" || typeof lastTotal !== "number" || firstTotal <= 0) {
     return null;
   }
 
-  return (lastDatum.totalValue - firstDatum.totalValue) / firstDatum.totalValue;
+  return (lastTotal - firstTotal) / firstTotal;
 });
 
 /** 根據時間範圍取得區間起始日。 */
@@ -239,15 +268,83 @@ function getAssetValue(datum: MultiSeriesLineDatum, bank: string): number | null
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/** 格式化 Portfolio Tooltip 金額，並遵守隱私設定。 */
-function formatTooltipValue(datum: MultiSeriesLineDatum, bank: string): string {
+/** 判斷指定資產項目在該日期是否已啟用。 */
+function isBankActiveOnDate(bank: string, date: Date): boolean {
+  const startDate = bankStartDates.value.get(bank);
+
+  return startDate !== undefined && date.getTime() >= startDate;
+}
+
+/** 僅在當日所有已啟用的資產項目皆有有效數值時，回傳總資產。 */
+function getCompleteTotal(datum: PersonalAssetsParsedRow): number | null {
+  const activeBanks = banks.value.filter((bank) => isBankActiveOnDate(bank, datum.date));
+
+  if (activeBanks.length === 0) {
+    return null;
+  }
+
+  let total = 0;
+
+  for (const bank of activeBanks) {
+    const value = getAssetValue(datum, bank);
+
+    if (value === null) {
+      return null;
+    }
+
+    total += value;
+  }
+
+  return Number.isFinite(total) ? total : null;
+}
+
+/** 整理 Tooltip 各已啟用資產項目的金額與資產占比。 */
+function getTooltipRows(datum: MultiSeriesLineDatum) {
+  const total = datum.total;
+
+  return chartSeries.value
+    .filter((series) => isBankActiveOnDate(series.id, datum.date))
+    .map((series) => {
+      const value = getAssetValue(datum, series.id);
+
+      const amount = props.isTotalValueHidden
+        ? "＊＊＊"
+        : value === null
+          ? "—"
+          : `${formatAmount(value)} 元`;
+
+      const ratio =
+        !props.isTotalValueHidden
+        && value !== null
+        && typeof total === "number"
+        && Number.isFinite(total)
+        && total > 0
+          ? formatPercentage(value / total)
+          : null;
+
+      return {
+        id: series.id,
+        label: series.label,
+        color: series.color,
+        amount,
+        ratio,
+      };
+    });
+}
+
+/** 格式化 Tooltip 的總資產，並處理隱私設定與不完整資料。 */
+function formatTooltipTotal(datum: MultiSeriesLineDatum): string {
   if (props.isTotalValueHidden) {
     return "＊＊＊";
   }
 
-  const value = getAssetValue(datum, bank);
+  const total = datum.total;
 
-  return value === null ? "—" : `${formatAmount(value)} 元`;
+  if (typeof total !== "number" || !Number.isFinite(total)) {
+    return "—（資料不完整）";
+  }
+
+  return `${formatAmount(total)} 元`;
 }
 
 onMounted(() => {
